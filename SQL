@@ -1,0 +1,162 @@
+package com.deviceharmony.database;
+
+import java.sql.*;
+import java.time.LocalDateTime;
+import java.util.UUID;
+import java.io.File;
+
+public class DatabaseManager {
+    private static final String DB_URL = "jdbc:mysql://localhost:3306/deviceharmony";
+    private static final String DB_USER = "root";
+    private static final String DB_PASSWORD = "Jeshu@0509";
+    
+    private Connection connection;
+    
+    public void initialize() throws SQLException {
+        connection = DriverManager.getConnection(DB_URL, DB_USER, DB_PASSWORD);
+        createTables();
+    }
+    
+    private void createTables() throws SQLException {
+        Statement stmt = connection.createStatement();
+        
+        // Devices table
+        stmt.execute(
+            "CREATE TABLE IF NOT EXISTS devices (" +
+            "device_id VARCHAR(36) PRIMARY KEY," +
+            "device_name VARCHAR(255) NOT NULL," +
+            "ip_address VARCHAR(45) NOT NULL," +
+            "port INT NOT NULL," +
+            "is_primary BOOLEAN DEFAULT FALSE," +
+            "status VARCHAR(20) DEFAULT 'offline'," +
+            "last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP," +
+            "total_storage BIGINT," +
+            "available_storage BIGINT" +
+            ")"
+        );
+        
+        // Transaction logs table
+        stmt.execute(
+            "CREATE TABLE IF NOT EXISTS transaction_logs (" +
+            "log_id INT AUTO_INCREMENT PRIMARY KEY," +
+            "transaction_id VARCHAR(36) NOT NULL," +
+            "source_device_id VARCHAR(36)," +
+            "target_device_id VARCHAR(36)," +
+            "file_name VARCHAR(512)," +
+            "file_size BIGINT," +
+            "operation VARCHAR(50)," +
+            "status VARCHAR(20)," +
+            "timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP," +
+            "error_message TEXT," +
+            "FOREIGN KEY (source_device_id) REFERENCES devices(device_id)," +
+            "FOREIGN KEY (target_device_id) REFERENCES devices(device_id)" +
+            ")"
+        );
+        
+        stmt.close();
+    }
+    
+    public void registerDevice(String deviceId, String deviceName, String ipAddress, int port, 
+                               long totalStorage, long availableStorage) throws SQLException {
+        String sql = "INSERT INTO devices (device_id, device_name, ip_address, port, status, " +
+                    "total_storage, available_storage, last_seen) VALUES (?, ?, ?, ?, 'online', ?, ?, NOW()) " +
+                    "ON DUPLICATE KEY UPDATE ip_address=?, port=?, status='online', last_seen=NOW(), " +
+                    "total_storage=?, available_storage=?";
+        
+        PreparedStatement pstmt = connection.prepareStatement(sql);
+        pstmt.setString(1, deviceId);
+        pstmt.setString(2, deviceName);
+        pstmt.setString(3, ipAddress);
+        pstmt.setInt(4, port);
+        pstmt.setLong(5, totalStorage);
+        pstmt.setLong(6, availableStorage);
+        pstmt.setString(7, ipAddress);
+        pstmt.setInt(8, port);
+        pstmt.setLong(9, totalStorage);
+        pstmt.setLong(10, availableStorage);
+        pstmt.executeUpdate();
+        pstmt.close();
+    }
+    
+    public void setPrimaryDevice(String deviceId) throws SQLException {
+        Statement stmt = connection.createStatement();
+        stmt.execute("UPDATE devices SET is_primary = FALSE");
+        
+        PreparedStatement pstmt = connection.prepareStatement(
+            "UPDATE devices SET is_primary = TRUE WHERE device_id = ?"
+        );
+        pstmt.setString(1, deviceId);
+        pstmt.executeUpdate();
+        pstmt.close();
+        stmt.close();
+    }
+    
+    public void logTransaction(String transactionId, String sourceDeviceId, String targetDeviceId,
+                              String fileName, long fileSize, String operation, String status, 
+                              String errorMessage) throws SQLException {
+        String sql = "INSERT INTO transaction_logs (transaction_id, source_device_id, target_device_id, " +
+                    "file_name, file_size, operation, status, error_message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+        
+        PreparedStatement pstmt = connection.prepareStatement(sql);
+        pstmt.setString(1, transactionId);
+        pstmt.setString(2, sourceDeviceId);
+        pstmt.setString(3, targetDeviceId);
+        pstmt.setString(4, fileName);
+        pstmt.setLong(5, fileSize);
+        pstmt.setString(6, operation);
+        pstmt.setString(7, status);
+        pstmt.setString(8, errorMessage);
+        pstmt.executeUpdate();
+        pstmt.close();
+    }
+    
+    public void logTransfer(String sourceDeviceId, String targetDeviceId, String filePath, String status) throws SQLException {
+        String transactionId = UUID.randomUUID().toString();
+        File file = new File(filePath);
+        String fileName = file.getName();
+        long fileSize = file.exists() ? file.length() : 0;
+        logTransaction(transactionId, sourceDeviceId, targetDeviceId, fileName, fileSize, "transfer", status, null);
+    }
+    
+    public ResultSet getConnectedDevices() throws SQLException {
+        Statement stmt = connection.createStatement();
+        return stmt.executeQuery(
+            "SELECT * FROM devices WHERE status = 'online' ORDER BY is_primary DESC, device_name"
+        );
+    }
+    
+    public ResultSet getTransactionLogs(int limit) throws SQLException {
+        Statement stmt = connection.createStatement();
+        return stmt.executeQuery(
+            "SELECT t.*, s.device_name as source_name, d.device_name as target_name " +
+            "FROM transaction_logs t " +
+            "LEFT JOIN devices s ON t.source_device_id = s.device_id " +
+            "LEFT JOIN devices d ON t.target_device_id = d.device_id " +
+            "ORDER BY t.timestamp DESC LIMIT " + limit
+        );
+    }
+    
+    public void updateDeviceStatus(String deviceId, String status) throws SQLException {
+        PreparedStatement pstmt = connection.prepareStatement(
+            "UPDATE devices SET status = ?, last_seen = NOW() WHERE device_id = ?"
+        );
+        pstmt.setString(1, status);
+        pstmt.setString(2, deviceId);
+        pstmt.executeUpdate();
+        pstmt.close();
+    }
+    
+    public Connection getConnection() {
+        return connection;
+    }
+    
+    public void close() {
+        try {
+            if (connection != null && !connection.isClosed()) {
+                connection.close();
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+    }
+}
