@@ -1,0 +1,75 @@
+package com.deviceharmony;
+
+import com.deviceharmony.server.WebServer;
+import com.deviceharmony.discovery.DeviceDiscovery;
+import com.deviceharmony.database.DatabaseManager;
+import java.util.Scanner;
+
+public class DeviceHarmonyApp {
+    private static WebServer webServer;
+    private static DeviceDiscovery deviceDiscovery;
+    private static DatabaseManager dbManager;
+    
+    public static void main(String[] args) {
+        System.out.println("=================================");
+        System.out.println("   DeviceHarmony v1.0");
+        System.out.println("=================================\n");
+        
+        try {
+            // Initialize database
+            System.out.println("Initializing database...");
+            dbManager = new DatabaseManager();
+            dbManager.initialize();
+            
+            // Start device discovery
+            System.out.println("Starting device discovery service...");
+            deviceDiscovery = new DeviceDiscovery(dbManager);
+            deviceDiscovery.start();
+            
+            // Start web server
+            System.out.println("Starting web server...");
+            webServer = new WebServer(8080, dbManager, deviceDiscovery);
+            webServer.start();
+            
+            System.out.println("\n✓ DeviceHarmony is running!");
+            System.out.println("✓ Dashboard: http://localhost:8080");
+            System.out.println("✓ Device ID: " + deviceDiscovery.getDeviceId());
+            System.out.println("\nPress 'q' and Enter to quit\n");
+            
+            // Wait for quit command
+            Scanner scanner = new Scanner(System.in);
+            while (true) {
+                String input = scanner.nextLine();
+                if (input.equalsIgnoreCase("q")) {
+                    break;
+                }
+            }
+            
+            shutdown();
+            
+        } catch (Exception e) {
+            System.err.println("Error starting DeviceHarmony: " + e.getMessage());
+            e.printStackTrace();
+            shutdown();
+        }
+    }
+    
+    private static void shutdown() {
+        System.out.println("\nShutting down DeviceHarmony...");
+        
+        if (webServer != null) {
+            webServer.stop();
+        }
+        
+        if (deviceDiscovery != null) {
+            deviceDiscovery.stop();
+        }
+        
+        if (dbManager != null) {
+            dbManager.close();
+        }
+        
+        System.out.println("✓ Shutdown complete");
+        System.exit(0);
+    }
+}
